@@ -1,0 +1,219 @@
+-- ============================================================
+--   AUTO REDEEM + AUTO PULL CODES — Anime Fighters Simulator
+--   Método 1: Lê direto do ReplicatedStorage do jogo
+--   Método 2: Busca na Fandom Wiki via HttpGet
+--   Método 3: Fallback com lista hardcoded atualizada
+-- ============================================================
+
+local RS          = game:GetService("ReplicatedStorage")
+local Players     = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui   = LocalPlayer:WaitForChild("PlayerGui")
+
+-- ============================================================
+-- 🔔 NOTIFICAÇÃO
+-- ============================================================
+local function notificar(msg, cor)
+    cor = cor or Color3.fromRGB(80, 200, 120)
+    local sg = Instance.new("ScreenGui", PlayerGui)
+    sg.Name = "AFS_N_"..tostring(os.clock())
+    sg.ResetOnSpawn = false
+    local f = Instance.new("Frame", sg)
+    f.Size = UDim2.new(0, 360, 0, 58)
+    f.Position = UDim2.new(0.5, -180, 0, 18)
+    f.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+    f.BorderSizePixel = 0
+    Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
+    local st = Instance.new("UIStroke", f)
+    st.Color = cor; st.Thickness = 2
+    local l = Instance.new("TextLabel", f)
+    l.Size = UDim2.new(1, -14, 1, 0)
+    l.Position = UDim2.new(0, 7, 0, 0)
+    l.BackgroundTransparency = 1
+    l.TextColor3 = Color3.fromRGB(255,255,255)
+    l.TextScaled = true
+    l.Font = Enum.Font.GothamBold
+    l.Text = msg
+    task.delay(3.2, function() sg:Destroy() end)
+end
+
+-- ============================================================
+-- 🔎 MÉTODO 1 — Lê códigos DIRETO do jogo (ReplicatedStorage)
+-- ============================================================
+local function pullDoJogo()
+    local encontrados = {}
+    local keywords = {"code","codes","promo","redeem","coupon","reward","validcode"}
+
+    for _, v in ipairs(RS:GetDescendants()) do
+        local nome = v.Name:lower()
+        local ehKeyword = false
+        for _, kw in ipairs(keywords) do
+            if nome:find(kw) then ehKeyword = true; break end
+        end
+
+        if ehKeyword then
+            if v:IsA("ModuleScript") then
+                local ok, resultado = pcall(require, v)
+                if ok and type(resultado) == "table" then
+                    for k, val in pairs(resultado) do
+                        if type(k) == "string" and #k >= 3 then
+                            table.insert(encontrados, k)
+                        elseif type(val) == "string" and #val >= 3 then
+                            table.insert(encontrados, val)
+                        end
+                    end
+                end
+            elseif v:IsA("Folder") or v:IsA("Configuration") then
+                for _, child in ipairs(v:GetChildren()) do
+                    if child:IsA("StringValue") and #child.Value >= 3 then
+                        table.insert(encontrados, child.Value)
+                    elseif child:IsA("StringValue") and #child.Name >= 3 then
+                        table.insert(encontrados, child.Name)
+                    end
+                end
+            elseif v:IsA("StringValue") then
+                if #v.Value >= 3 then
+                    table.insert(encontrados, v.Value)
+                elseif #v.Name >= 3 then
+                    table.insert(encontrados, v.Name)
+                end
+            end
+        end
+    end
+
+    return encontrados
+end
+
+-- ============================================================
+-- 🌐 MÉTODO 2 — Busca na Fandom Wiki via HttpGet + parse HTML
+-- ============================================================
+local function pullDaWiki()
+    local encontrados = {}
+    local ok, html = pcall(function()
+        return game:HttpGet("https://anime-fighters.fandom.com/wiki/Codes", true)
+    end)
+
+    if not ok or not html then return encontrados end
+
+    for celula in html:gmatch("<td[^>]*>%s*([^%s<][^<]-)%s*</td>") do
+        local codigo = celula:gsub("<[^>]+>", ""):gsub("&amp;","&"):gsub("&#33;","!"):gsub("%s+",""):gsub("&lt;","<"):gsub("&gt;",">")
+        if #codigo >= 3 and #codigo <= 40 and not codigo:find("%s") and not codigo:find("^%d+$") then
+            local lower = codigo:lower()
+            if not (lower == "code" or lower == "codes" or lower == "reward" or lower == "rewards" or lower == "notes") then
+                table.insert(encontrados, codigo)
+            end
+        end
+    end
+
+    return encontrados
+end
+
+-- ============================================================
+-- 📋 MÉTODO 3 — Fallback hardcoded (últimos conhecidos)
+-- ============================================================
+local function fallbackCodes()
+    return {
+        "JJKUPD", "CULLINGGAMES", "NEWUPDATE",
+        "VALENTINEUPD", "NEWDIVINE", "LOVE",
+    }
+end
+
+-- ============================================================
+-- 🎯 PUXAR CÓDIGOS — tenta os 3 métodos em cascata
+-- ============================================================
+local function puxarTodosCodigos()
+    notificar("🔍 Buscando códigos...", Color3.fromRGB(100,180,255))
+    task.wait(0.8)
+
+    local codes = pullDoJogo()
+    if #codes > 0 then
+        notificar("✅ "..#codes.." códigos do jogo!", Color3.fromRGB(80,220,100))
+        task.wait(1); return codes
+    end
+
+    notificar("🌐 Buscando na Wiki...", Color3.fromRGB(255,200,80))
+    task.wait(0.5)
+    codes = pullDaWiki()
+    if #codes > 0 then
+        notificar("✅ "..#codes.." códigos da Wiki!", Color3.fromRGB(80,220,100))
+        task.wait(1); return codes
+    end
+
+    notificar("📋 Usando lista offline...", Color3.fromRGB(200,120,80))
+    task.wait(0.8)
+    return fallbackCodes()
+end
+
+-- ============================================================
+-- 🚀 RESGATAR — RemoteEvent
+-- ============================================================
+local function tentarRemote(codigo)
+    local RE
+    for _, v in ipairs(RS:GetDescendants()) do
+        if (v:IsA("RemoteEvent") or v:IsA("RemoteFunction")) then
+            local n = v.Name:lower()
+            if n:find("code") or n:find("redeem") or n:find("promo") then
+                RE = v; break
+            end
+        end
+    end
+    if RE then
+        pcall(function()
+            if RE:IsA("RemoteFunction") then RE:InvokeServer(codigo)
+            else RE:FireServer(codigo) end
+        end)
+        return true
+    end
+    return false
+end
+
+-- ============================================================
+-- 🖱️ RESGATAR — GUI fallback
+-- ============================================================
+local function tentarGUI(codigo)
+    for _, gui in ipairs(PlayerGui:GetChildren()) do
+        for _, v in ipairs(gui:GetDescendants()) do
+            if v:IsA("TextBox") and v.Name:lower():find("code") then
+                v:CaptureFocus(); v.Text = codigo
+                task.wait(0.3)
+                for _, btn in ipairs(v.Parent:GetDescendants()) do
+                    if btn:IsA("TextButton") or btn:IsA("ImageButton") then
+                        pcall(function() btn.MouseButton1Click:Fire() end)
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- ============================================================
+-- ▶️ EXECUTAR TUDO
+-- ============================================================
+task.spawn(function()
+    local DELAY = 2.5
+    local codes = puxarTodosCodigos()
+
+    notificar(string.format("🎁 Resgatando %d códigos...", #codes), Color3.fromRGB(100,180,255))
+    task.wait(1.2)
+
+    local ok, fail = 0, 0
+    for i, codigo in ipairs(codes) do
+        notificar(string.format("🔑 [%d/%d] %s", i, #codes, codigo), Color3.fromRGB(255,220,80))
+        local done = tentarRemote(codigo)
+        if not done then done = tentarGUI(codigo) end
+        if done then
+            ok = ok + 1
+            notificar("✅ " .. codigo, Color3.fromRGB(80,220,100))
+        else
+            fail = fail + 1
+            notificar("❌ " .. codigo, Color3.fromRGB(255,80,80))
+        end
+        task.wait(DELAY)
+    end
+
+    task.wait(0.5)
+    notificar(string.format("🏁 Feito! ✅%d enviados | ❌%d falhas", ok, fail), Color3.fromRGB(100,180,255))
+end)
